@@ -9,7 +9,7 @@
 用一台 Android 设备镜像并控制另一台 Android 设备。AScrcpy 把完整的 scrcpy 控制端装进 Android
 手机或平板：不需要电脑，不需要 root，目标设备上也不会留下任何安装。
 
-它直连目标设备的 `adbd`，推送匹配的 scrcpy server，用 `MediaCodec` 解码 H.264 码流，再把触摸和
+它直连目标设备的 `adbd`，推送匹配的 scrcpy server，用 `MediaCodec` 解码 H.264 码流、播放 AAC 音频，再把触摸和
 按键转换成 scrcpy 控制消息。整个控制端界面基于 Jetpack Compose 构建。
 
 AScrcpy 主要用于查看被控设备的画面。如需更多功能，例如各类遥控、应用控制、文件管理等，
@@ -52,7 +52,8 @@ AScrcpy 去掉了这个前提：
 | 连接方式 | USB 或 TCP/IP | TCP ADB、Tailcat、Android 11+ 无线调试、USB 主机 |
 | UI 技术栈 | SDL / 原生 | Jetpack Compose、Material 3、WeUI 视觉语言 |
 | 遥控导航 | 电脑键盘与鼠标 | 屏幕悬浮方向键、返回、Home、菜单、音量、电源 |
-| 音频、剪贴板、HID、录制 | 支持 | 尚未实现 |
+| 音频 | 支持 | 支持 AAC 输出转发 |
+| 剪贴板、HID、录制 | 支持 | 尚未实现 |
 
 同一个网络里的两台设备就够了。用手机控制没有键盘、没有应用商店的 Android 电视，也是最自然的
 使用方式。
@@ -63,6 +64,7 @@ AScrcpy 去掉了这个前提：
 - Shell 执行、sync push，以及多路复用的任意 ADB service。
 - 内置匹配的 scrcpy-server 4.0，随会话启动和停止。
 - 通过 `MediaCodec` 将 H.264 低延迟解码到 `SurfaceView`。
+- 转发 Android 11 及以上目标设备的系统音频输出，使用 AAC 编码。库调用方可以通过 `ScrcpyConfig(audioEnabled = false)` 按会话关闭。
 - 单指与多指触摸转发，带压力值和正确的坐标映射。
 - 连接后自动进入沉浸式预览，适配挖孔与刘海区域。
 - 可拖动的悬浮遥控器，松手靠边吸附；拖离边缘即展开成完整面板。始终只有一套布局，按可用空间
@@ -166,7 +168,6 @@ ADB 库通过 `AdbClient` 提供 USB 主机和无线 TLS 实现；第三方实�
 
 - 扩展无线发现和设备选择。
 - 支持选择多个 USB 设备并处理插拔。
-- 音频转发与 `AudioTrack` 播放。
 - 剪贴板与设备消息接收循环。
 - 键盘、手柄和更丰富的控制消息。
 - 前台服务，让会话在界面重建后继续存活。

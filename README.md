@@ -10,7 +10,7 @@ Mirror and control one Android device from another Android device. AScrcpy puts 
 controller on an Android phone or tablet: no PC, no root, nothing installed on the target.
 
 It connects straight to the target's `adbd`, pushes a matching scrcpy server, decodes the H.264
-stream with `MediaCodec`, and turns touches and key presses into scrcpy control messages. The whole
+stream with `MediaCodec`, plays AAC audio, and turns touches and key presses into scrcpy control messages. The whole
 controller UI is Jetpack Compose.
 
 AScrcpy primarily focuses on viewing the controlled device's screen. For more features, including
@@ -58,7 +58,8 @@ AScrcpy removes that requirement:
 | Connection | USB or TCP/IP | TCP ADB, Tailcat, Android 11+ wireless debugging, USB Host |
 | UI toolkit | SDL / native | Jetpack Compose, Material 3, WeUI visual language |
 | Remote navigation | desktop keyboard and mouse | on-screen floating D-pad, back, home, menu, volume, power |
-| Audio, clipboard, HID, recording | yes | not implemented yet |
+| Audio | yes | AAC output forwarding |
+| Clipboard, HID, recording | yes | not implemented yet |
 
 Two handsets on the same network are enough. It also happens to be the most natural way to control an
 Android TV that has no keyboard and no app store.
@@ -69,6 +70,7 @@ Android TV that has no keyboard and no app store.
 - Shell execution, sync push, and multiplexed arbitrary ADB services.
 - Bundled, matching scrcpy-server 4.0, started and stopped as part of the session.
 - Low-latency H.264 decoding into a `SurfaceView` via `MediaCodec`.
+- AAC audio forwarding from the target's system audio output on Android 11 or later. Library callers can turn it off per session with `ScrcpyConfig(audioEnabled = false)`.
 - Single- and multi-pointer touch forwarding with pressure and correct coordinate mapping.
 - Automatic immersive preview after connecting, cutout- and notch-aware.
 - Draggable floating remote that snaps to an edge; drag it away from the edge and it opens into a
@@ -181,7 +183,6 @@ Not implemented yet, and all of them are designed to fit the existing module bou
 
 - Broader wireless discovery and device selection.
 - Multiple USB device selection and attach/detach handling.
-- Audio forwarding and `AudioTrack` playback.
 - Clipboard and device-message receive loop.
 - Keyboard, gamepad, and richer control messages.
 - Foreground service so a session survives UI recreation.
