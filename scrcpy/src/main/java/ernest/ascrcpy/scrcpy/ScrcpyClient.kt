@@ -1,5 +1,6 @@
 package ernest.ascrcpy.scrcpy
 
+import android.util.Log
 import android.view.Surface
 import ernest.ascrcpy.adb.AdbChannel
 import ernest.ascrcpy.adb.AdbClient
@@ -31,8 +32,10 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
 
     private var scope: CoroutineScope? = null
     private var videoChannel: AdbChannel? = null
+    private var audioChannel: AdbChannel? = null
     private var controlChannel: AdbChannel? = null
     private var videoJob: Job? = null
+    private var audioJob: Job? = null
     private var serverJob: Job? = null
     @Volatile private var serverChannel: AdbChannel? = null
     private var controller: ControlMessageWriter? = null
@@ -49,7 +52,9 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
             val command = buildString {
                 append("CLASSPATH=$SERVER_PATH app_process / com.genymobile.scrcpy.Server $SERVER_VERSION ")
                 append("scid=${scid.toString(16).padStart(8, '0')} tunnel_forward=true ")
-                append("audio=false video_codec=h264 max_size=${config.maxSize} ")
+                append("audio=${config.audioEnabled} ")
+                if (config.audioEnabled) append("audio_codec=aac audio_source=output ")
+                append("video_codec=h264 max_size=${config.maxSize} ")
                 append("video_bit_rate=${config.videoBitRate} max_fps=${config.maxFps} ")
                 append("send_device_meta=false send_dummy_byte=false cleanup=false")
             }
@@ -79,6 +84,7 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
             mutableState.value = ScrcpyState.ConnectingStreams
             val socketName = "scrcpy_${scid.toString(16).padStart(8, '0')}"
             videoChannel = openWithRetry("localabstract:$socketName")
+            if (config.audioEnabled) audioChannel = openWithRetry("localabstract:$socketName")
             controlChannel = openWithRetry("localabstract:$socketName")
             controller = ControlMessageWriter(checkNotNull(controlChannel))
             videoJob = scope!!.launch {
@@ -91,6 +97,21 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
                 }.onFailure {
                     if (generation == sessionGeneration && it !is kotlinx.coroutines.CancellationException) {
                         mutableState.value = ScrcpyState.Failed(it)
+                    }
+                }
+            }
+            audioChannel?.let { channel ->
+                audioJob = scope!!.launch {
+                    try {
+                        AudioStreamDecoder(channel).run()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (generation == sessionGeneration && currentCoroutineContext().isActive) {
+                            Log.w("ScrcpyAudio", "Audio forwarding stopped (${error.javaClass.simpleName})")
+                        }
+                    } finally {
+                        channel.close()
                     }
                 }
             }
@@ -137,6 +158,8 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
     private fun stopChannels() {
         videoJob?.cancel()
         videoJob = null
+        audioJob?.cancel()
+        audioJob = null
         serverJob?.cancel()
         serverJob = null
         serverChannel?.close()
@@ -145,6 +168,8 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
         scope = null
         videoChannel?.close()
         videoChannel = null
+        audioChannel?.close()
+        audioChannel = null
         controlChannel?.close()
         controlChannel = null
         controller = null

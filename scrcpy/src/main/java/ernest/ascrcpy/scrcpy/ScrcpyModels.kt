@@ -4,6 +4,7 @@ data class ScrcpyConfig(
     val maxSize: Int = 1920,
     val videoBitRate: Int = 8_000_000,
     val maxFps: Int = 60,
+    val audioEnabled: Boolean = true,
 ) {
     init {
         require(maxSize > 0)
