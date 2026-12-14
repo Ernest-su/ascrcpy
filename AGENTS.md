@@ -109,7 +109,6 @@ visible frame contents and touch-coordinate accuracy.
 
 - Broader wireless discovery and device selection.
 - Multiple USB device selection and attach/detach handling.
-- Audio stream and `AudioTrack` playback.
 - Clipboard/device-message receive loop.
 - Keyboard, gamepad, and richer control messages.
 - Foreground-service ownership for sessions that must survive UI recreation.

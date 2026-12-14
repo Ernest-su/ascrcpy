@@ -3,18 +3,18 @@
 ## 1. 目标与范围
 
 AScrcpy 让一台 Android 设备作为控制端，通过 ADB 连接另一台 Android 设备，在目标端以
-`shell` 身份启动 scrcpy-server，将目标屏幕编码流传回控制端，并把控制端触摸事件注入目标端。
+`shell` 身份启动 scrcpy-server，将目标屏幕和音频编码流传回控制端，并把控制端触摸事件注入目标端。
 
 当前版本聚焦于最小可用链路：
 
 - 已启用的 TCP ADB（默认端口 5555）、Tailcat 端口共享、Android 11+ 无线调试配对与 TLS 连接、USB Host ADB；
 - scrcpy-server 4.0；
-- H.264 视频，不启用音频；
+- H.264 视频和 AAC 音频转发；
 - `MediaCodec` 硬件解码到 `SurfaceView`；
 - 单点、多点触摸和按键控制消息；
 - Compose 连接、诊断、设备管理、自动启动预览、沉浸式全屏及错误状态界面。
 
-Android 11+ 无线调试配对码、二维码配对与 NSD 服务发现，以及 USB Host ADB 已接入；音频和剪贴板同步尚未实现。
+Android 11+ 无线调试配对码、二维码配对与 NSD 服务发现，以及 USB Host ADB 已接入。剪贴板同步尚未实现。
 
 ## 2. 模块与依赖
 
@@ -81,7 +81,7 @@ DefaultAdbClient
 ```
 
 `DefaultAdbClient` 在一条 transport 上维护后台 reader，并依据 local id 将 `OKAY`、`WRTE`、
-`CLSE` 分发给多个 `AdbChannel`，因此 scrcpy 的 video/control 与 server shell 可以并行存在。
+`CLSE` 分发给多个 `AdbChannel`，因此 scrcpy 的视频、音频、控制流与 server shell 可以并行存在。
 
 USB Host 使用库提供的 `UsbAdbTransport`，App 负责枚举设备与申请 Android USB 权限。无线调试使用配对端口建立信任，再通过独立连接端口进入 TLS ADB 会话。二维码由 App 生成，并通过 Android NSD 发现目标配对和连接服务。配对码和二维码配对成功后都按返回的 GUID 匹配 `_adb-tls-connect._tcp` 服务并自动连接；明确输入 Tailscale 地址时连接主机保留该地址，普通 Wi-Fi 配对则使用匹配服务解析出的地址，连接端口始终取自 NSD。发现或自动连接失败时回退到手动连接端口输入。`adb` v0.2.1 的无线 TLS 证书与 AOSP 字段保持一致，并允许调用方把 TCP、配对和 TLS socket 绑定到指定 Android `Network`。若整体替换成第三方
 ADB 库，则实现新的 `AdbClient`，上层 `scrcpy` 和 `app` 无需修改。
@@ -107,8 +107,9 @@ Tailcat 连接由 `app` 的 `TailcatForwarder` 管理官方 Tailcat 进程。它
 |---|---|
 | `ScrcpyClient` | 上传/启动 server、打开通道、管理协程与关闭顺序 |
 | `VideoStreamDecoder` | 解析 codec/session/frame 元数据并驱动 `MediaCodec` |
+| `AudioStreamReader` / `AudioStreamDecoder` | 解析 AAC 音频包，通过 `MediaCodec` 解码并用 `AudioTrack` 播放 |
 | `ControlMessageWriter` | 序列化触摸、按键和显示电源控制消息 |
-| `ScrcpyConfig` | 分辨率、码率、最大帧率配置 |
+| `ScrcpyConfig` | 分辨率、视频码率、最大帧率及音频开关 |
 | `ScrcpyState` | 安装、启动、连接、播放、失败状态 |
 
 该模块只通过 `AdbClient` 与设备通信，不依赖默认 TCP 实现。
@@ -140,6 +141,7 @@ checksum 和零值。
 
 - `shell:CLASSPATH=... app_process ...`：保持 server 进程存活；
 - `localabstract:scrcpy_<scid>`：视频通道；
+- `localabstract:scrcpy_<scid>`：音频通道（启用时）；
 - `localabstract:scrcpy_<scid>`：控制通道。
 
 server shell 不能用简单的 `command &` 启动后立即关闭：部分系统会随 shell stream 结束清理子进程。
@@ -158,6 +160,8 @@ MainViewModel       ScrcpyClient         AdbClient         target Android
      │                    ├─────────────────►│───────────────────►│
      │                    │ open video       │                    │
      │                    ├─────────────────►│ localabstract      │
+     │                    │ open audio (on)  │                    │
+     │                    ├─────────────────►│ localabstract      │
      │                    │ open control     │                    │
      │                    ├─────────────────►│ localabstract      │
      │                    │ codec/session/frame packets           │
@@ -170,6 +174,9 @@ MainViewModel       ScrcpyClient         AdbClient         target Android
 
 server 使用 `tunnel_forward=true` 在目标端监听 abstract Unix socket。控制端通过 adbd 的
 `localabstract:` service 直接连接，不需要在控制端 Android 上运行外部 `adb` 可执行程序。
+scrcpy-server 4.0 按视频、音频、控制的顺序接受连接。`ScrcpyConfig.audioEnabled` 默认为 `true`，
+此时传入 `audio=true audio_codec=aac audio_source=output`。设为 `false` 时只传入 `audio=false`，
+依次建立视频和控制通道。
 
 ## 5. 视频数据链路
 
@@ -190,6 +197,16 @@ server 使用 `tunnel_forward=true` 在目标端监听 abstract Unix socket。�
 
 收到新的 session size 时重建 decoder，以处理旋转、折叠或目标显示尺寸变化。视频 payload 长度有
 上限检查，避免畸形数据触发无界内存分配。
+
+### 5.1 音频数据链路
+
+音频通道先读取 4 字节大端 codec ID `0x00616163`，再读取每包 12 字节大端头及 AAC 数据。
+包头包含 8 字节 PTS 和标志、4 字节 payload 长度。客户端在分配内存前检查长度，首个配置包的
+`AudioSpecificConfig` 用作 `MediaCodec` 的 `csd-0`。解码器输入为 `audio/mp4a-latm`、48 kHz、
+双声道。`AudioTrack` 以流式模式播放 PCM，采样率、声道和编码来自解码器输出格式。
+
+音频采集需要目标端 Android 11 或以上。目标端返回 codec ID `0` 时结束音频任务并保留投屏，
+音频解码或播放的异常也由音频任务单独处理。停止会话会关闭音频通道并释放解码器和播放器。
 
 ## 6. 控制数据链路
 
@@ -230,8 +247,8 @@ Idle → InstallingServer → StartingServer → ConnectingStreams → Streaming
 
 - Activity/Compose 提供和销毁 `Surface`；
 - ViewModel 创建并关闭 `AdbClient`、`ScrcpyClient`；
-- `ScrcpyClient` 拥有 server、video 和 control jobs/channels；
-- stop 时取消 jobs，关闭两个 stream，再由 shell stream 关闭触发 server 退出。
+- `ScrcpyClient` 拥有 server、video、audio 和 control 通道与读取任务；
+- stop 时取消读取任务并关闭会话通道，通过关闭 shell 通道触发 server 退出。
 
 连接成功后 `MainViewModel` 会在视频 Surface 就绪时自动启动 scrcpy。UI 默认进入隐藏系统栏的
 沉浸式预览；悬浮遥控器可整体拖动，靠近屏幕两侧时吸附并收缩为遥控器图标，从边缘拖出后恢复完整面板。
@@ -259,9 +276,9 @@ Compose 切换普通/全屏布局时可能短时间创建多个 `SurfaceView`；
 | 层级 | 当前覆盖 | 后续重点 |
 |---|---|---|
 | 独立 `adb` 仓库单元测试 | endpoint 校验 | packet、AUTH、公钥、stream 分发、sync push |
-| `scrcpy` 单元测试 | 服务端输出有界读取与错误/取消传播 | frame header、control message、状态转换 |
+| `scrcpy` 单元测试 | 服务端输出有界读取、错误与取消传播、AAC 包头和边界检查 | 视频 frame header、状态转换 |
 | `app` 单元测试 | 悬浮遥控器边界与展开/收起/贴边/缩放比例运算 | 主题、连接历史筛选 |
-| Compose instrumentation | 断开状态与 Connect 操作、主机历史建议、输入框焦点保持、遥控器拖放与短区域缩放 | 连接/失败/Streaming 状态、坐标映射 |
+| Android instrumentation | Compose 连接界面、遥控器与投屏坐标映射，音频开关下的通道建立和会话状态 | 真实设备上的连接与播放回归 |
 | 云设备 E2E | ADB、shell、push、server、1920×1072 streaming | 双设备画面内容、旋转、多点触控、断线重连 |
 
 完整本地验证命令：
@@ -281,6 +298,5 @@ Compose 切换普通/全屏布局时可能短时间创建多个 `SurfaceView`；
 2. 扩展无线发现和设备选择；
 3. 增加多 USB 设备选择与插拔处理；
 4. 增加断线重连、超时与显式 server 日志通道；
-5. 增加音频 channel、解码和 `AudioTrack`；
-6. 增加 device-message reader 和剪贴板同步；
-7. 用前台服务承载需要跨 Activity 生命周期的长会话。
+5. 增加 device-message reader 和剪贴板同步；
+6. 用前台服务承载需要跨 Activity 生命周期的长会话。

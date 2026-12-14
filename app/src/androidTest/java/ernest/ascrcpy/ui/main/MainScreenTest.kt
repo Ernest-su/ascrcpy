@@ -1,5 +1,6 @@
 package ernest.ascrcpy.ui.main
 
+import android.view.MotionEvent
 import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -165,6 +167,29 @@ class MainScreenTest {
     composeTestRule.onNodeWithContentDescription(text(R.string.volume_up)).assertExists()
     composeTestRule.onNodeWithContentDescription(text(R.string.toggle_fullscreen)).performClick()
     composeTestRule.onNodeWithText(text(R.string.device_management)).assertExists()
+  }
+
+  @Test
+  fun mirrorTouchMapsTheCenterAndIgnoresLetterboxing() {
+    val touches = mutableListOf<Pair<Int, Int>>()
+    composeTestRule.setContent {
+      MainScreen(MainUiState(connectionState = connectedState(),
+        scrcpyState = ScrcpyState.Streaming(VideoSize(1920, 240))),
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, { action, _, x, y, _ ->
+          if (action == MotionEvent.ACTION_DOWN) touches += x to y
+        }, {}, {})
+    }
+
+    composeTestRule.onRoot().performTouchInput {
+      click(Offset(center.x, height / 8f))
+      click(center)
+    }
+    composeTestRule.runOnIdle {
+      assertEquals(1, touches.size)
+      val (x, y) = touches.single()
+      assertTrue(abs(x - 960) <= 8)
+      assertTrue(abs(y - 120) <= 8)
+    }
   }
 
   @Test
